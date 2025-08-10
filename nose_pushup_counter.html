@@ -1,0 +1,214 @@
+
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Nasen-Liegestütz-Zähler</title>
+<style>
+  html,body { height:100%; margin:0; font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial; background:#f5f7fb; display:flex; align-items:center; justify-content:center; }
+  .container { text-align:center; width:100%; max-width:600px; padding:20px; }
+  .counter { font-size:64px; font-weight:700; margin:10px 0; color:#111; }
+  .touch-area {
+    width:82vmin; height:82vmin; max-width:520px; max-height:520px;
+    margin:18px auto; border-radius:999px; background:linear-gradient(180deg,#ffffff,#e6eefc);
+    display:flex; align-items:center; justify-content:center; box-shadow: 0 10px 30px rgba(16,24,40,0.08);
+    user-select:none; -webkit-user-select:none; touch-action:manipulation;
+    border:3px solid rgba(0,0,0,0.06);
+  }
+  .touch-area:active { transform:scale(.997); transition:transform .06s; }
+  .hint { font-size:18px; color:#334155; margin-top:8px; }
+  .small { font-size:14px; color:#64748b; margin-top:6px; }
+  .btns { display:flex; gap:10px; justify-content:center; margin-top:12px; }
+  button { padding:8px 12px; border-radius:8px; border:1px solid rgba(16,24,40,0.08); background:white; font-weight:600; cursor:pointer; }
+  .flash { position:absolute; width:100%; height:100%; left:0; top:0; border-radius:999px; pointer-events:none; opacity:0; }
+  .topline { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  .meta { font-size:13px; color:#475569 }
+</style>
+</head>
+<body>
+<div class="container" role="application" aria-label="Nasen Liegestütz Zähler">
+  <div class="topline">
+    <div class="meta">Tippe mit der Nase oder dem Finger</div>
+    <div class="meta">Letzter: <span id="lastTime">—</span></div>
+  </div>
+
+  <div id="counter" class="counter">0</div>
+
+  <div id="touch" class="touch-area" tabindex="0" aria-pressed="false" role="button">
+    <div style="text-align:center;">
+      <div style="font-size:22px; color:#0f172a; font-weight:600">Berühre hier</div>
+      <div class="small">Kurz tippen zählt +1 · Lang drücken (2s) zum Zurücksetzen</div>
+    </div>
+    <div id="flash" class="flash"></div>
+  </div>
+
+  <div class="btns" style="margin-top:10px;">
+    <button id="undo">-1</button>
+    <button id="reset">Reset</button>
+    <button id="soundToggle">Ton: Ein</button>
+  </div>
+
+  <div class="hint">Tipp: benutze auf dem Smartphone deine Nase — die Fläche ist groß damit du gut triffst.</div>
+</div>
+
+<audio id="tickSound" src=""></audio>
+
+<script>
+// --- Configuration ---
+const DEBOUNCE_MS = 400;       // minimale Zeit zwischen Zählungen
+const LONGPRESS_MS = 2000;     // lange Taste für Reset
+
+// --- State ---
+let count = 0;
+let lastTouch = 0;
+let soundEnabled = true;
+let longPressTimer = null;
+let touchActive = false;
+
+// --- Elements ---
+const counterEl = document.getElementById('counter');
+const touchEl = document.getElementById('touch');
+const lastTimeEl = document.getElementById('lastTime');
+const undoBtn = document.getElementById('undo');
+const resetBtn = document.getElementById('reset');
+const soundToggle = document.getElementById('soundToggle');
+const flash = document.getElementById('flash');
+
+// load sound (small click data-uri to avoid external file)
+const tickSound = document.getElementById('tickSound');
+tickSound.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA='; // silent short placeholder
+
+// --- Persistence ---
+function load() {
+  try {
+    const s = localStorage.getItem('nose_pushup_count_v1');
+    if (s) count = parseInt(s,10) || 0;
+    const t = localStorage.getItem('nose_pushup_sound');
+    if (t) soundEnabled = (t === '1');
+  } catch(e){}
+  updateUI();
+}
+function save() {
+  try {
+    localStorage.setItem('nose_pushup_count_v1', String(count));
+    localStorage.setItem('nose_pushup_sound', soundEnabled ? '1' : '0');
+  } catch(e){}
+}
+
+// --- UI ---
+function updateUI() {
+  counterEl.textContent = count;
+  soundToggle.textContent = 'Ton: ' + (soundEnabled ? 'Ein' : 'Aus');
+}
+
+// Flash animation
+function pulse() {
+  flash.style.opacity = '0.18';
+  flash.style.background = 'rgba(6,95,70,0.12)';
+  flash.style.transition = 'opacity 250ms ease-out';
+  setTimeout(()=> flash.style.opacity='0', 70);
+}
+
+// --- Actions ---
+function registerCount() {
+  const now = Date.now();
+  if (now - lastTouch < DEBOUNCE_MS) return; // debounce
+  lastTouch = now;
+  count += 1;
+  lastTimeEl.textContent = new Date().toLocaleTimeString();
+  updateUI(); save();
+  pulse();
+  if (soundEnabled) playTick();
+  if (navigator.vibrate) navigator.vibrate(40);
+}
+
+function playTick() {
+  try {
+    // web audio short beep for better feedback
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.connect(g); g.connect(ctx.destination);
+    o.type = 'sine'; o.frequency.value = 880;
+    g.gain.value = 0.02;
+    o.start();
+    setTimeout(()=>{ o.stop(); ctx.close(); }, 80);
+  } catch(e){ /* ignore */ }
+}
+
+function doReset() {
+  if (!confirm('Zurücksetzen bestätigen?')) return;
+  count = 0; save(); updateUI();
+}
+
+// --- Event handlers ---
+touchEl.addEventListener('touchstart', (e)=>{
+  e.preventDefault();
+  touchActive = true;
+  touchEl.setAttribute('aria-pressed','true');
+  longPressTimer = setTimeout(()=>{ // long press -> reset preview
+    longPressTimer = null;
+    if (confirm('Langer Druck erkannt. Soll zurückgesetzt werden?')) {
+      count = 0; save(); updateUI();
+    }
+  }, LONGPRESS_MS);
+}, {passive:false});
+
+touchEl.addEventListener('touchend', (e)=>{
+  e.preventDefault();
+  touchActive = false;
+  touchEl.setAttribute('aria-pressed','false');
+  if (longPressTimer) {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+    registerCount();
+  }
+}, {passive:false});
+
+// Mouse support (for desktop testing)
+touchEl.addEventListener('mousedown', (e)=>{
+  e.preventDefault();
+  touchActive = true;
+  touchEl.setAttribute('aria-pressed','true');
+  longPressTimer = setTimeout(()=>{
+    longPressTimer = null;
+    if (confirm('Langer Druck erkannt. Soll zurückgesetzt werden?')) {
+      count = 0; save(); updateUI();
+    }
+  }, LONGPRESS_MS);
+});
+
+document.addEventListener('mouseup', (e)=>{
+  if (!touchActive) return;
+  touchActive = false;
+  touchEl.setAttribute('aria-pressed','false');
+  if (longPressTimer) {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+    registerCount();
+  }
+});
+
+// keyboard: space increments
+document.addEventListener('keydown', (e)=>{
+  if (e.code === 'Space') {
+    e.preventDefault();
+    registerCount();
+  }
+});
+
+undoBtn.addEventListener('click', ()=>{
+  if (count>0) { count-=1; save(); updateUI(); }
+});
+
+resetBtn.addEventListener('click', doReset);
+soundToggle.addEventListener('click', ()=>{
+  soundEnabled = !soundEnabled; save(); updateUI();
+});
+
+// init
+load();
+</script>
+</body>
+</html>
